@@ -13,3 +13,7 @@ perdants, temps de trading par jour.
 
 Hors de Claude, les saisies restent dans le navigateur (localStorage) ; la carte
 « Sauvegarde » exporte et importe un fichier JSON.
+
+Le bouton « Mets à jour maintenant » ouvre l'adresse `echelle-maj:`, qui lance sur le PC de
+trading un programme local (hors de ce dépôt) : il lit les terminaux MT5 ouverts et rouvre la
+page avec les soldes. Sans ce programme, le bouton ne fait rien.

@@ -69,6 +69,7 @@ p { margin: 0; }
 .eyebrow { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 600; }
 
 header.top { display: flex; flex-direction: column; gap: 8px; }
+.maj { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
 .rule-line { display: flex; flex-wrap: wrap; gap: 6px 8px; }
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); font-size: 0.84rem; color: var(--ink-2); white-space: nowrap; }
 .chip b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -184,6 +185,7 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--focus); out
 input.big { font-size: 1.35rem; font-weight: 600; padding: 10px 12px; }
 input[aria-invalid="true"] { border-color: var(--bad); }
 .btn { font: inherit; font-weight: 600; padding: 10px 14px; border-radius: 8px; border: 1px solid transparent; cursor: pointer; }
+.btn.primary { background: var(--real); color: var(--btn-ink); }
 .btn.ghost { background: transparent; color: var(--ink-2); border-color: var(--line); }
 .btn.danger { background: var(--bad); color: var(--btn-ink); }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -268,6 +270,10 @@ td.actions { font-family: var(--font-body); padding-right: 0; }
     <p class="eyebrow">Plan de croissance · comptes de trading</p>
     <h1>Échelle des comptes</h1>
     <div class="rule-line" id="rules"></div>
+    <div class="maj" id="maj">
+      <button type="button" class="btn primary" id="btn-maj">Mets à jour maintenant</button>
+      <p class="status" id="maj-status" role="status" aria-live="polite">Lit tous les comptes dont le terminal MT5 est ouvert sur le PC.</p>
+    </div>
   </header>
 
   <div class="tabs" role="tablist" aria-label="Sections de l'application">
@@ -1856,6 +1862,7 @@ td.actions { font-family: var(--font-body); padding-right: 0; }
   /* ---------- Import des relevés Vantage (lanceur du PC) ---------- */
   // Le lanceur « Échelle — relevés Vantage » ouvre la page avec #vantage=<JSON> :
   // {v:1, jours:[{d:"AAAA-MM-JJ", s:{numero: Balance}, m:{numero: dépôt/retrait}, pl: Closed P/L total}]}.
+  // Avec `direct: {h:"HH:MM", lus:[numero], absents:[numero]}` quand il vient du bouton « Mets à jour maintenant ».
   // Le fragment ne part jamais au serveur ; il est effacé de l'adresse dès la lecture.
   function readImportHash() {
     const h = location.hash || "";
@@ -1866,6 +1873,13 @@ td.actions { font-family: var(--font-body); padding-right: 0; }
     return data && Array.isArray(data.jours) ? data : { illisible: true };
   }
   const vantageImport = readImportHash();
+  // Une page web ne peut pas lire les terminaux MT5 : le bouton lance le programme du PC par l'adresse
+  // echelle-maj: (bouton_echelle.reg), qui rouvre la page avec les soldes du moment.
+  $("#maj").hidden = !!(window.claude && window.claude.use);
+  $("#btn-maj").addEventListener("click", () => {
+    setMsg($("#maj-status"), "Lecture des comptes lancée : la page se rouvre à jour dans quelques secondes. Si rien ne se passe, vous n'êtes pas sur le PC de trading.", "");
+    location.href = "echelle-maj:";
+  });
   let vantageDone = false;
   async function applyVantage(data) {
     if (vantageDone || !data) return;
@@ -1961,6 +1975,11 @@ td.actions { font-family: var(--font-body); padding-right: 0; }
       (done.length > 1 ? " (du " + shortDate(done[0]) + " au " + shortDate(done[done.length - 1]) + ")" : " (" + shortDate(done[0]) + ")");
     if (skipped) msg += " · " + plural(skipped, "soirée ignorée", "soirées ignorées") + " (avant le point de départ)";
     setMsg(st, msg, done.length ? "ok" : "");
+    const live = data.direct;
+    if (live && Array.isArray(live.lus) && Array.isArray(live.absents)) {
+      setMsg($("#maj-status"), "Mis à jour à " + live.h + " : " + plural(live.lus.length, "compte lu", "comptes lus") + " en direct." +
+        (live.absents.length ? " Terminal fermé ou non connecté : " + live.absents.join(", ") + " (dernier solde connu gardé)." : ""), live.absents.length ? "" : "ok");
+    }
   }
 
   (function initTab() {
@@ -2232,6 +2251,7 @@ td.actions { font-family: var(--font-body); padding-right: 0; }
         if (ev.key !== LS_KEY || ev.storageArea !== localStorage) return;
         clearTimeout(eveTimer);
         loadLocal(); state.dirty = false; prefillEvening(true); render();
+        setMsg($("#maj-status"), "Données reprises de l'autre onglet.", "ok");
       });
       if (vantageImport) applyVantage(vantageImport);
       // Demande au navigateur de ne pas purger le stockage local de lui-même.
