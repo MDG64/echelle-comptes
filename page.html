@@ -1855,7 +1855,7 @@ td.actions { font-family: var(--font-body); padding-right: 0; }
   });
   /* ---------- Import des relevés Vantage (lanceur du PC) ---------- */
   // Le lanceur « Échelle — relevés Vantage » ouvre la page avec #vantage=<JSON> :
-  // {v:1, jours:[{d:"AAAA-MM-JJ", s:{numero: Balance}, m:{numero: dépôt/retrait}, pl: Closed P/L total}]}.
+  // {v:1, jours:[{d:"AAAA-MM-JJ", s:{numero: Available Margin}, m:{numero: apport, crédit bonus compris}, pl: Closed P/L total}]}.
   // Avec `direct: {h:"HH:MM", lus:[numero], absents:[numero]}` quand il vient du bouton « Mets à jour maintenant ».
   // Le fragment ne part jamais au serveur ; il est effacé de l'adresse dès la lecture.
   function readImportHash() {
@@ -1910,7 +1910,7 @@ td.actions { font-family: var(--font-body); padding-right: 0; }
         state.settings = { ...state.settings, ajust0: Object.keys(a0).length ? a0 : null };
         writeSettings();
       }
-      // Première soirée de l'échelle avec les soldes d'ouverture du relevé (Previous Ledger Balance) :
+      // Première soirée de l'échelle avec les soldes d'ouverture du relevé (Available Margin de la veille) :
       // le point de départ (J0) devient la veille, à ces soldes, et la soirée compte comme un jour de gain.
       // Sans cela, son résultat disparaissait dans le capital de départ.
       const opening = {};
@@ -1935,7 +1935,7 @@ td.actions { font-family: var(--font-body); padding-right: 0; }
         if (!(await writeStartRow())) return;
         start = false;
       }
-      // Comptes sans relevé ce soir-là : solde de la soirée précédente (sans opération, la Balance ne bouge pas).
+      // Comptes sans relevé ce soir-là : solde de la soirée précédente (sans opération, il ne bouge pas).
       const prev = start ? [] : sortedDays().filter((d) => d.date < date && d.soldes);
       const soldes = prev.length ? { ...prev[prev.length - 1].soldes } : start && date !== state.settings.depart ? {} : toSoldes(accounts());
       const existing = state.days.find((d) => d.date === date);
@@ -1944,7 +1944,7 @@ td.actions { font-family: var(--font-body); padding-right: 0; }
       Object.entries(j.s || {}).forEach(([numero, v]) => {
         const x = round2(toNum(v));
         if (!ACCOUNT_NUMBERS.includes(numero) || !Number.isFinite(x)) return;
-        // Balance à 0 : compte vide, la case reste vide (compte inactif).
+        // Solde à 0 : compte vide, la case reste vide (compte inactif).
         if (x > 0.004) soldes[numero] = x; else delete soldes[numero];
       });
       Object.keys(soldes).forEach((numero) => { if (!(soldes[numero] > 0.004)) delete soldes[numero]; });
