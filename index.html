@@ -668,7 +668,7 @@ td.actions { font-family: var(--font-body); padding-right: 0; }
       total: soldes ? total : null,
       flux: Number.isFinite(f) ? round2(f) : 0,
       mouvements,
-      // Ajustements manuels du soir (déjà comptés dans `mouvements`) : reportés sur les soirées suivantes.
+      // Ajustements manuels du soir (déjà comptés dans `mouvements`) : un relevé Vantage du compte les remplace.
       ajust: cleanMoves(raw.ajust),
     };
   }
@@ -1146,12 +1146,6 @@ td.actions { font-family: var(--font-body); padding-right: 0; }
 
   /* ---------- Ajustement : changer un solde sans gain ni perte ---------- */
   const addInto = (obj, numero, v) => { const x = round2((obj[numero] || 0) + v); if (Math.abs(x) > 0.004) obj[numero] = x; else delete obj[numero]; };
-  // Écarts d'ajustement en vigueur à `date` : ceux du point de départ et des soirées jusqu'à `date` incluse.
-  function offsetsAt(date) {
-    const o = { ...(state.settings.ajust0 || {}) };
-    for (const d of state.days) if (d.date <= date && d.ajust) Object.entries(d.ajust).forEach(([n, v]) => addInto(o, n, v));
-    return o;
-  }
   // Ce que la saisie change par rapport aux soldes enregistrés (ou reportés) de la soirée.
   function adjustDeltas(date, cur) {
     const base = isStartEvening(date) ? toSoldes(accounts()) : eveningValues(date).soldes;
@@ -1186,7 +1180,7 @@ td.actions { font-family: var(--font-body); padding-right: 0; }
     if (!Object.keys(deltas).length) { if (seq === editSeq) state.dirty = false; renderEvening(); return; }
     const sum = round2(sumSoldes(deltas));
     if (isStartEvening(date)) {
-      // Point de départ : le capital au départ suit, l'écart est gardé pour les imports Vantage.
+      // Point de départ : le capital au départ suit ; un relevé Vantage du compte remplace l'écart.
       const a0 = { ...(state.settings.ajust0 || {}) };
       Object.entries(deltas).forEach(([n, v]) => addInto(a0, n, v));
       state.settings = { ...state.settings, ajust0: Object.keys(a0).length ? a0 : null };
@@ -1217,7 +1211,7 @@ td.actions { font-family: var(--font-body); padding-right: 0; }
     $("#mode-gain").setAttribute("aria-pressed", String(!state.adjust));
     $("#mode-adjust").setAttribute("aria-pressed", String(state.adjust));
     $("#eve-lead").textContent = state.adjust
-      ? "Ajustement : tapez le bon solde d'un compte. L'écart change le capital total, jamais le gain ni la perte, et se reporte sur les soirées suivantes et les prochains relevés Vantage."
+      ? "Ajustement : tapez le bon solde d'un compte. L'écart change le capital total, jamais le gain ni la perte, et se reporte sur les soirées suivantes. Le relevé Vantage d'un compte remplace son ajustement."
       : "Chaque soir, tapez le solde de chaque compte. Le gain du jour se calcule et s'enregistre tout seul. Case vide = compte inactif. Un dépôt (+) ou un retrait (−) se met dans la petite case du compte : il change le capital sans compter comme un gain.";
     renderEvening();
   }
@@ -1913,6 +1907,26 @@ td.actions { font-family: var(--font-body); padding-right: 0; }
       // Une soirée plus ancienne que le point de départ ne peut pas entrer dans l'échelle.
       if (state.settings.depart && date < state.settings.depart) { skipped++; continue; }
       let start = isStartEvening(date);
+      // Le relevé d'un compte fait foi : ses ajustements manuels ne s'y ajoutent pas.
+      const sansReleve = (ajust) => Object.fromEntries(Object.entries(ajust || {}).filter(([numero]) => !(j.s && numero in j.s)));
+      if (state.settings.ajust0 && !state.days.some((d) => d.date < date)) {
+        const a0 = sansReleve(state.settings.ajust0);
+        // Premier relevé après le départ : le départ reprend ses soldes d'ouverture, sans faux gain.
+        if (!start && j.o) {
+          const base = toSoldes(accounts());
+          Object.keys(state.settings.ajust0).forEach((numero) => { if (!(numero in a0) && numero in j.o) base[numero] = round2(toNum(j.o[numero])); });
+          const ouverts = cleanSoldes(base) || {};
+          Object.keys(ouverts).forEach((numero) => { if (!(ouverts[numero] > 0.004)) delete ouverts[numero]; });
+          const capital = round2(sumSoldes(ouverts));
+          if (capital > 0) {
+            state.accounts = ACCOUNT_NUMBERS.map((numero) => ({ numero, capital: ouverts[numero] !== undefined ? ouverts[numero] : null }));
+            state.settings = { ...state.settings, capital, comptes: Object.keys(ouverts).length };
+            if (!(await writeStartRow())) return;
+          }
+        }
+        state.settings = { ...state.settings, ajust0: Object.keys(a0).length ? a0 : null };
+        writeSettings();
+      }
       // Première soirée de l'échelle avec les soldes d'ouverture du relevé (Previous Ledger Balance) :
       // le point de départ (J0) devient la veille, à ces soldes, et la soirée compte comme un jour de gain.
       // Sans cela, son résultat disparaissait dans le capital de départ.
@@ -1922,13 +1936,14 @@ td.actions { font-family: var(--font-body); padding-right: 0; }
         if (ACCOUNT_NUMBERS.includes(numero) && Number.isFinite(x) && x > 0.004) opening[numero] = round2(x);
       });
       const hasOpening = sumSoldes(opening) > 0;
-      // Les ajustements faits au point de départ s'appliquent aussi aux soldes d'ouverture.
+      // Les comptes sans relevé gardent leur ajustement du point de départ.
       Object.entries(state.settings.ajust0 || {}).forEach(([numero, v]) => {
         const x = round2((opening[numero] || 0) + v);
         if (x > 0.004) opening[numero] = x; else delete opening[numero];
       });
       const openTotal = round2(sumSoldes(opening));
-      if (start && hasOpening && openTotal > 0) {
+      // Seulement si rien n'est encore enregistré : sinon chaque relance reculerait le départ d'un jour.
+      if (start && !state.days.length && hasOpening && openTotal > 0) {
         const j0 = dayBefore(date);
         state.accounts = ACCOUNT_NUMBERS.map((numero) => ({ numero, capital: opening[numero] !== undefined ? opening[numero] : null }));
         state.startFromOuvert = null;
@@ -1939,17 +1954,13 @@ td.actions { font-family: var(--font-body); padding-right: 0; }
       }
       // Comptes sans relevé ce soir-là : solde de la soirée précédente (sans opération, la Balance ne bouge pas).
       const prev = start ? [] : sortedDays().filter((d) => d.date < date && d.soldes);
-      const soldes = prev.length ? { ...prev[prev.length - 1].soldes } : start ? {} : toSoldes(accounts());
-      // Ajustements manuels : ceux de cette soirée sont gardés, et tous ceux en vigueur s'ajoutent aux Balance
-      // Vantage, pour que relancer l'import ne les efface pas et ne change aucun gain.
+      const soldes = prev.length ? { ...prev[prev.length - 1].soldes } : start && date !== state.settings.depart ? {} : toSoldes(accounts());
       const existing = state.days.find((d) => d.date === date);
-      const keep = { ...((existing && existing.ajust) || {}) };
-      const off = offsetsAt(date);
-      Object.entries(keep).forEach(([numero, v]) => { if (!(j.s && numero in j.s)) addInto(soldes, numero, v); });
+      const keep = sansReleve(existing && existing.ajust);
+      Object.entries(keep).forEach(([numero, v]) => addInto(soldes, numero, v));
       Object.entries(j.s || {}).forEach(([numero, v]) => {
-        const x0 = toNum(v);
-        if (!ACCOUNT_NUMBERS.includes(numero) || !Number.isFinite(x0)) return;
-        const x = round2(x0 + (off[numero] || 0));
+        const x = round2(toNum(v));
+        if (!ACCOUNT_NUMBERS.includes(numero) || !Number.isFinite(x)) return;
         // Balance à 0 : compte vide, la case reste vide (compte inactif).
         if (x > 0.004) soldes[numero] = x; else delete soldes[numero];
       });
